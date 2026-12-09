@@ -1,33 +1,62 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const path = require('path');
+const fs = require('fs');
+
+const authRoutes = require('./server/routes/authRoutes');
+const agentRoutes = require('./server/routes/agentRoutes');
+const chatRoutes = require('./server/routes/chatRoutes');
+const dbService = require('./server/services/dbService');
+
 const app = express();
+const PORT = process.env.PORT || 3000;
 
+// Ensure data directory exists
+const dataDir = path.join(__dirname, 'data');
+if (!fs.existsSync(dataDir)) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
+dbService.init();
+
+// Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// الرابط اللي الموقع ديالك غادي يصيفط ليه السؤال
-app.post('/api/ask', async (req, res) => {
-    const { question } = req.body;
-    const apiKey = "مفتاح_الـ_api_ديالك_هنا"; // كيتخبى هنا فالسيرفر للسلامة
+// Static Frontend
+app.use(express.static(path.join(__dirname, 'public')));
 
-    try {
-        // الاتصال بـ Google Gemini API
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                contents: [{ parts: [{ text: question }] }]
-            })
-        });
+// API Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/agents', agentRoutes);
+app.use('/api/chat', chatRoutes);
 
-        const data = await response.json();
-        const aiAnswer = data.candidates[0].content.parts[0].text;
-
-        // إرجاع الجواب للموقع
-        res.json({ answer: aiAnswer });
-    } catch (error) {
-        res.status(500).json({ error: 'وقع خطأ في الاتصال بالذكاء الاصطناعي' });
-    }
+// Health Check
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'online',
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    timestamp: new Date().toISOString()
+  });
 });
 
-app.listen(3000, () => console.log('السيرفر خدام في البورت 3000'));
+// SPA Fallback
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// Global Error Handler
+app.use((err, req, res, next) => {
+  console.error('[Server Error]:', err.stack);
+  res.status(err.status || 500).json({
+    error: err.message || 'Internal Server Error'
+  });
+});
+
+app.listen(PORT, () => {
+  console.log(`\n🚀 AGENT X AI running at http://localhost:${PORT}`);
+  if (!process.env.GEMINI_API_KEY) {
+    console.warn('⚠️  WARNING: GEMINI_API_KEY is missing in .env. AI generation will fail until configured.');
+  }
+});
